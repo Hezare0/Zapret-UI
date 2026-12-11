@@ -155,6 +155,7 @@ def test_helper_script_parses_and_contains_rollback():
     result = subprocess.run(["powershell.exe", "-NoProfile", "-Command", parse], input=script,
                             capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+    assert script.index("$env:PYINSTALLER_RESET_ENVIRONMENT = '1'") < script.index("Start-Process -FilePath $current")
     assert "[IO.File]::Move($previous, $current)" in script
     assert "Update rolled back" in script
 
@@ -178,4 +179,6 @@ def test_helper_rolls_back_when_new_exe_exits_without_marker(tmp_path):
     assert hashlib.sha256(current.read_bytes()).hexdigest() == old_hash
     assert hashlib.sha256(staged.read_bytes()).hexdigest() == new_hash
     assert not (tmp_path / "ZapretClient.exe.previous.exe").exists()
-    assert "rolled back" in (tmp_path / "ready.error.txt").read_text(encoding="utf-8")
+    failure = (tmp_path / "ready.error.txt").read_text(encoding="utf-8")
+    assert "rolled back" in failure
+    assert "exited before confirming startup" in failure

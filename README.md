@@ -3,7 +3,7 @@
 <img src="assets/zapret-client.png" width="96" alt="Zapret UI icon">
 
 Windows-клиент на Python + PySide6 для [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube).
-Текущая версия: **0.4.1**.
+Текущая версия: **0.4.2**.
 
 Готовый релиз — один автономный EXE. Python, PySide6, DLL и portable Git входят в файл; устанавливать их отдельно не нужно.
 Сама папка zapret подключается отдельно. Поддерживаются Flowseal 1.x (`winws.exe`) и 2.0 (`winws2.exe` и папка `lua`).

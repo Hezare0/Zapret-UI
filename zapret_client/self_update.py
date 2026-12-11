@@ -185,6 +185,8 @@ for ($i = 0; $i -lt 240; $i++) {{
 if (-not $swapped) {{ [IO.File]::WriteAllText($failure, 'Could not replace the running executable.'); exit 11 }}
 $launched = $null
 try {{
+    # The replacement is a new PyInstaller instance at the same EXE path.
+    $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
     $launched = Start-Process -FilePath $current -ArgumentList @('--post-update-marker', ('"' + $marker + '"')) -PassThru
     for ($i = 0; $i -lt 120; $i++) {{
         if (Test-Path -LiteralPath $marker) {{
@@ -194,7 +196,9 @@ try {{
             }} catch {{ [IO.File]::WriteAllText($failure, 'Updated UI started, but old EXE could not be recycled: ' + $_.Exception.Message) }}
             exit 0
         }}
-        if ($launched.HasExited) {{ break }}
+        if ($launched.HasExited) {{
+            throw ('Updated UI exited before confirming startup (exit code {{0}}).' -f $launched.ExitCode)
+        }}
         Start-Sleep -Milliseconds 500
     }}
     throw 'Updated UI did not confirm startup within 60 seconds.'
