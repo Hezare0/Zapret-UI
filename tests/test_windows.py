@@ -7,7 +7,34 @@ import time
 import psutil
 import pytest
 
+from zapret_client.repository import ClientError
+from zapret_client import windows
 from zapret_client.windows import ProcessJob, batch_command
+from zapret_client.updates import assert_update_idle
+
+
+def test_external_v2_engine_blocks_launch_and_update(monkeypatch):
+    class Process:
+        pid = 4321
+        info = {"pid": pid, "name": "WINWS2.EXE"}
+
+        def exe(self):
+            return "C:/other-zapret/bin/winws2.exe"
+
+        def create_time(self):
+            return 0
+
+    def no_service(_):
+        raise psutil.NoSuchProcess(None)
+
+    monkeypatch.setattr(windows, "is_admin", lambda: True)
+    monkeypatch.setattr(psutil, "process_iter", lambda _attrs: [Process()])
+    monkeypatch.setattr(psutil, "win_service_get", no_service)
+    with pytest.raises(ClientError, match="4321"):
+        windows.check_conflicts()
+    windows.check_conflicts({4321})
+    with pytest.raises(ClientError, match="останови запущенный zapret"):
+        assert_update_idle()
 
 
 def test_job_tracks_detached_batch_child_and_stops_only_owned_processes(tmp_path):

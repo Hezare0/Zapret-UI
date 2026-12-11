@@ -141,6 +141,39 @@ def install_cancellable_fixture(window, tmp_path, monkeypatch, cleanup_ok=True):
     return started
 
 
+def test_compact_window_shows_live_targets_with_log_open(app, sample_repo, tmp_path, monkeypatch):
+    window = MainWindow(Store(tmp_path / "state"), sample_repo)
+    window.resize(1040, 620)
+    name = window.selected_name()
+
+    def run(repo, progress, control):
+        parser = ReportParser.parse(
+            f"[INFO] Targets loaded: 4\n[1/4] {name}\nDNS1 Ping: 10 ms\n"
+            "DNS2 Ping: 12 ms\nDNS3 Ping: 14 ms\n", imported=False)
+        progress("DNS3 Ping: 14 ms", parser)
+        control.cancel.wait(3)
+        return TestOutcome(parser, tmp_path / "run.log", {}, False, "Проверка остановлена", True)
+
+    monkeypatch.setattr(window.controller, "run_tests", run)
+    window.show()
+    window.toggle_log()
+    window.start_tests()
+    try:
+        drain_until(app, lambda: window.detail_table.rowCount() == 3)
+        app.processEvents()
+        assert window.height() == 620
+        assert window.log.isVisible()
+        last_target = window.detail_table.visualItemRect(window.detail_table.item(2, 0))
+        viewport = window.detail_table.viewport()
+        panel = window.detail_table.parentWidget()
+        assert viewport.rect().contains(last_target)
+        assert panel.rect().contains(viewport.mapTo(panel, last_target.bottomRight()))
+    finally:
+        window.stop_button.click()
+        drain_until(app, lambda: window.worker is None)
+        window.close()
+
+
 def test_stop_button_cancels_sweep_and_keeps_window_open(app, sample_repo, tmp_path, monkeypatch):
     window = MainWindow(Store(tmp_path / "state"), sample_repo)
     window.show()

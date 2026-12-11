@@ -16,7 +16,7 @@ from .updates import find_git, run_external
 
 
 def run_update_check_smoke(report: Path) -> int:
-    """Read-only release check from the frozen runtime and bundled MinGit."""
+    """Read public release metadata from the frozen runtime."""
     from .self_update import check_ui_update
     report.parent.mkdir(parents=True, exist_ok=True)
     info = check_ui_update()
@@ -24,7 +24,7 @@ def run_update_check_smoke(report: Path) -> int:
         "ok": True, "frozen": bool(getattr(sys, "frozen", False)),
         "version": __version__, "published_version": info.available,
         "asset_size": info.asset_size, "verified_digest_present": bool(info.asset_digest),
-        "git_executable": find_git(), "network_tests_run": False,
+        "network_tests_run": False,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0
 
@@ -75,6 +75,10 @@ def run_smoke(app, repo: Path | None, report: Path) -> int:
             raise RuntimeError("Native Qt window was not created")
         if repo and (not window.repo or window.config_table.rowCount() == 0):
             raise RuntimeError("Repository discovery failed in the packaged application")
+        engines = []
+        if window.repo:
+            window.repo.validate_run()
+            engines = sorted({window.repo.executable_for(config).name for config in window.repo.configs})
         preview = report.with_suffix(".png")
         if not window.grab().save(str(preview)):
             raise RuntimeError("Qt window rendering failed")
@@ -92,6 +96,7 @@ def run_smoke(app, repo: Path | None, report: Path) -> int:
             "ok": True, "frozen": bool(getattr(sys, "frozen", False)), "version": __version__,
             "executable": sys.executable, "qt": qVersion(), "platform": QGuiApplication.platformName(),
             "admin": is_admin(), "configurations": window.config_table.rowCount(),
+            "repository_version": window.repo.version if window.repo else None, "engines": engines,
             "restored_results": restored, "icon_loaded": not app.windowIcon().isNull(),
             "git_version": git_version,
             "git_executable": find_git(),

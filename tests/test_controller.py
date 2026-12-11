@@ -1,13 +1,38 @@
+import shutil
 import time
 
+import psutil
 import pytest
 
 import zapret_client.controller as runtime
 from zapret_client.controller import Controller, TestControl
-from zapret_client.probe_engine import ProbeCancelled
+from zapret_client.probe_engine import ProbeCancelled, system_tool
 from zapret_client.repository import ClientError, Repository
 from zapret_client.storage import Store
 from zapret_client.results import ReportParser, Target
+
+
+@pytest.mark.parametrize("engine_name", ["winws.exe", "winws2.exe"])
+def test_start_monitors_and_stops_the_owned_engine(sample_repo, tmp_path, monkeypatch, engine_name):
+    engine = sample_repo / "bin" / engine_name
+    # A real BAT START child with the expected name and only loopback traffic.
+    shutil.copyfile(system_tool("ping.exe"), engine)
+    (sample_repo / "lua").mkdir()
+    script = sample_repo / "general.bat"
+    script.write_text(f'@echo off\nset "BIN=%~dp0bin\\"\nstart "fixture" /b "%BIN%{engine_name}" -t 127.0.0.1\n')
+    monkeypatch.setattr(runtime, "check_conflicts", lambda *args: None)
+    controller = Controller(Store(tmp_path / "state"))
+    try:
+        assert controller.start(Repository(sample_repo), script.name, stable_for=0.1) == script.name
+        assert controller.running()
+        assert controller.active_executable == engine.resolve()
+        processes = [psutil.Process(p["pid"]) for p in runtime.winws_processes()
+                     if p["pid"] in controller.owned_pids() and p["exe"].casefold() == str(engine).casefold()]
+        assert len(processes) == 1
+    finally:
+        controller.stop()
+    processes[0].wait(timeout=3)
+    assert not controller.running()
 
 
 @pytest.mark.parametrize("interrupt", [False, True])

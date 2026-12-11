@@ -14,6 +14,10 @@ from .storage import Store
 from .windows import ProcessJob, batch_command, check_conflicts, winws_processes
 
 
+def _engine_running(pids: set[int], executable: Path) -> bool:
+    return bool(pids) and any(p["pid"] in pids and Path(p["exe"]).resolve() == executable for p in winws_processes())
+
+
 class OperationCancelled(ClientError):
     pass
 
@@ -49,6 +53,7 @@ class Controller:
         self.job: ProcessJob | None = None
         self.active_name: str | None = None
         self.active_repo: Repository | None = None
+        self.active_executable: Path | None = None
         self.last_log: Path | None = None
         self.test_job: ProcessJob | None = None
 
@@ -60,11 +65,7 @@ class Controller:
         return self.test_job is not None
 
     def running(self) -> bool:
-        if not self.job or not self.active_repo:
-            return False
-        pids = self.owned_pids()
-        expected = self.active_repo.executable.resolve()
-        return any(p["pid"] in pids and Path(p["exe"]).resolve() == expected for p in winws_processes())
+        return bool(self.job and self.active_executable and _engine_running(self.job.pids(), self.active_executable))
 
     def stop(self):
         if self.test_job:
@@ -75,6 +76,7 @@ class Controller:
         self.job = None
         self.active_name = None
         self.active_repo = None
+        self.active_executable = None
 
     def start(self, repo: Repository, name: str, *, cancel: threading.Event | None = None,
               stable_for: float = 1.0) -> str:
@@ -82,8 +84,11 @@ class Controller:
             raise OperationCancelled("Запуск отменён.")
         repo.refresh()
         repo.validate_run(name)
+        config = repo.get(name)
+        executable = repo.executable_for(config).resolve()
         check_conflicts(self.owned_pids())
-        if self.active_name == name and self.active_repo and self.active_repo.root == repo.root and self.running():
+        if (self.active_name == name and self.active_repo and self.active_repo.root == repo.root
+                and self.active_executable == executable and self.running()):
             return name
         self.stop()
         # Recheck after stopping to catch a competing process before starting.
@@ -92,27 +97,27 @@ class Controller:
         self.last_log = folder / "launch.log"
         job = ProcessJob()
         try:
-            job.start(batch_command(repo.get(name).path), repo.root, self.last_log, {"NO_UPDATE_CHECK": "1"})
+            job.start(batch_command(config.path), repo.root, self.last_log, {"NO_UPDATE_CHECK": "1"})
             deadline = time.monotonic() + 10
             stable_since = None
             while time.monotonic() < deadline:
                 if cancel and cancel.is_set():
                     raise OperationCancelled("Запуск отменён.")
                 pids = job.pids()
-                matches = [p for p in winws_processes()
-                           if p["pid"] in pids and Path(p["exe"]).resolve() == repo.executable.resolve()]
-                if matches:
+                if _engine_running(pids, executable):
                     stable_since = stable_since or time.monotonic()
                     if time.monotonic() - stable_since >= stable_for:
                         self.job, self.active_name, self.active_repo = job, name, repo
+                        self.active_executable = executable
                         return name
                 else:
                     stable_since = None
-                if job.poll() not in (None, 0) or (job.poll() is not None and not pids):
+                exit_code = job.poll()
+                if exit_code is not None and (exit_code != 0 or not pids):
                     break
                 time.sleep(0.1)
             output = self.last_log.read_text(encoding="utf-8-sig", errors="replace")[-2500:]
-            raise ClientError(f"{name}: winws.exe не запустился или сразу завершился.\n\n{output}\nЛог: {self.last_log}")
+            raise ClientError(f"{name}: {executable.name} не запустился или сразу завершился.\n\n{output}\nЛог: {self.last_log}")
         except Exception:
             job.stop()
             raise
@@ -183,7 +188,7 @@ class Controller:
                 run_probes(targets, curl, ping, control.cancel,
                            lambda result: emit(format_target(result)), max_workers=parallelism)
                 if not self.running():
-                    emit("[ERROR] winws завершился во время тестов; результат конфигурации недействителен.")
+                    emit("[ERROR] Процесс zapret завершился во время тестов; результат конфигурации недействителен.")
                     parser.current.launch_failed = True
                 self.stop()
                 result = parser.results[config.name.casefold()]

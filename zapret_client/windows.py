@@ -13,7 +13,7 @@ import uuid
 
 import psutil
 
-from .repository import ClientError
+from .repository import ClientError, ENGINE_NAMES
 
 
 kernel = ct.WinDLL("kernel32", use_last_error=True)
@@ -222,14 +222,15 @@ class ProcessJob:
 def winws_processes() -> list[dict]:
     found = []
     for process in psutil.process_iter(["pid", "name"]):
+        name = process.info["name"] or ""
+        if name.casefold() not in ENGINE_NAMES:
+            continue
         try:
-            if (process.info["name"] or "").casefold() == "winws.exe":
-                found.append({"pid": process.pid, "exe": process.exe(), "created": process.create_time()})
+            found.append({"pid": process.pid, "exe": process.exe(), "created": process.create_time()})
         except psutil.NoSuchProcess:
             continue
         except psutil.AccessDenied as exc:
-            if (process.info.get("name") or "").casefold() == "winws.exe":
-                raise ClientError("Недостаточно прав для проверки уже работающего winws.exe.") from exc
+            raise ClientError(f"Недостаточно прав для проверки уже работающего {name}.") from exc
     return found
 
 

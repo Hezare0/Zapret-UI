@@ -143,7 +143,7 @@ def _execute(command: list[str], cancel: threading.Event, timeout: float) -> tup
 
 def curl_probe(curl: str, target: ProbeTarget, label: str, cancel: threading.Event,
                timeout: float = 4.0) -> str:
-    command = [curl, "-I", "-s", "-m", str(timeout), "--connect-timeout", str(min(2, timeout)),
+    command = [curl, "-q", "--noproxy", "*", "-I", "-s", "-m", str(timeout), "--connect-timeout", str(min(2, timeout)),
                "-o", "NUL", "-w", "%{http_code}", "--show-error", *PROTOCOL_ARGS[label], target.url]
     try:
         code, _, error_bytes = _execute(command, cancel, timeout + 1)

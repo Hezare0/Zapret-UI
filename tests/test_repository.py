@@ -42,6 +42,31 @@ def test_upstream_test_script_no_longer_invalidates_own_diagnostics(sample_repo)
     assert {config.name: config.fingerprint for config in repo.configs} == before
 
 
+def test_v2_bat_requires_its_engine_even_if_v1_is_present(sample_repo):
+    script = sample_repo / "general.bat"
+    script.write_bytes(b'@echo off\r\nstart "zapret: %~n0" /min "%BIN%winws2.exe"\r\n')
+    repo = Repository(sample_repo)
+    with pytest.raises(ClientError, match=r"bin\\winws2\.exe"):
+        repo.validate_run(script.name)
+
+    engine = sample_repo / "bin/winws2.exe"
+    engine.write_bytes(b"fixture, never execute")
+    with pytest.raises(ClientError, match="папка lua"):
+        repo.validate_run(script.name)
+
+    lua = sample_repo / "lua"
+    lua.mkdir()
+    lib = lua / "zapret-lib.lua"
+    lib.write_bytes(b"-- fixture")
+    repo.refresh()
+    repo.validate_run()
+    assert repo.executable_for(repo.get(script.name)) == engine
+    before = repo.get(script.name).fingerprint
+    lib.write_bytes(b"-- edited fixture")
+    repo.refresh()
+    assert repo.get(script.name).fingerprint != before
+
+
 def test_cache_roundtrip_and_repository_isolation(tmp_path):
     store = Store(tmp_path)
     result = ReportParser.parse("[1/1] general.bat\nDNS Ping: 12 ms").results["general.bat"]

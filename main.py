@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--smoke-cancel", type=Path, metavar="REPORT_JSON",
                         help="Check cancel/close with a harmless sleep process; requires --repo")
     parser.add_argument("--smoke-update-check", type=Path, metavar="REPORT_JSON",
-                        help="Check private GitHub Release access from the packaged runtime")
+                        help="Check public GitHub Release access from the packaged runtime")
     parser.add_argument("--smoke-probes", type=Path, metavar="REPORT_JSON",
                         help="Check packaged curl/ping probes on loopback without running BAT files")
     parser.add_argument("--post-update-marker", type=Path, help="Internal startup confirmation for the updater")

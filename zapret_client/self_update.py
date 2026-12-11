@@ -2,10 +2,8 @@
 
 from dataclasses import dataclass
 import base64
-import ctypes
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,7 +11,6 @@ import sys
 import tempfile
 import threading
 import urllib.error
-import urllib.parse
 import urllib.request
 import uuid
 import zipfile
@@ -21,12 +18,12 @@ import zipfile
 from . import __version__
 from .repository import ClientError
 from .storage import Store
-from .updates import _SPAWN_LOCK, find_git
 from .windows import powershell_path
 
 
-API_RELEASE = "https://api.github.com/repos/Hezare0/Zapret-UI/releases/latest"
 EXPECTED_REPO = "Hezare0/Zapret-UI"
+API_RELEASE = f"https://api.github.com/repos/{EXPECTED_REPO}/releases/latest"
+USER_AGENT = "Zapret-UI-updater"
 
 
 @dataclass(frozen=True)
@@ -56,54 +53,27 @@ class UiDownloadCancelled:
     message: str = "Скачивание обновления UI отменено."
 
 
-def _github_token() -> str:
-    env = os.environ.copy()
-    env.update({"GCM_INTERACTIVE": "Never", "GIT_TERMINAL_PROMPT": "0"})
-    try:
-        with _SPAWN_LOCK:
-            bundled = getattr(sys, "_MEIPASS", None)
-            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel.SetDllDirectoryW.argtypes = [ctypes.c_wchar_p]
-            kernel.SetDllDirectoryW.restype = ctypes.c_int
-            if bundled and not kernel.SetDllDirectoryW(None):
-                raise ctypes.WinError(ctypes.get_last_error())
-            try:
-                result = subprocess.run([find_git(), "credential-manager", "get"],
-                                        input="protocol=https\nhost=github.com\nusername=Hezare0\n\n",
-                                        text=True, capture_output=True, env=env, timeout=20,
-                                        creationflags=subprocess.CREATE_NO_WINDOW)
-            finally:
-                if bundled:
-                    kernel.SetDllDirectoryW(str(bundled))
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    if result.returncode:
-        return ""
-    fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-    return fields.get("password", "")
-
-
-def _request(url: str, token: str = ""):
-    if urllib.parse.urlsplit(url).hostname != "api.github.com":
-        raise ClientError("Некорректный адрес GitHub API.")
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "Zapret-UI-updater",
-               "X-GitHub-Api-Version": "2022-11-28"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.load(response)
+def _is_release_asset(url: str, version: str) -> bool:
+    base = f"https://github.com/{EXPECTED_REPO}/releases/download"
+    name = f"ZapretClient-v{version}-windows-x64.zip"
+    return url in (f"{base}/v{version}/{name}", f"{base}/{version}/{name}")
 
 
 def check_ui_update() -> UiUpdateInfo:
-    token = _github_token()
+    request = urllib.request.Request(API_RELEASE, headers={
+        "Accept": "application/vnd.github+json", "User-Agent": USER_AGENT,
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
     try:
-        release = _request(API_RELEASE, token)
+        with urllib.request.urlopen(request, timeout=20) as response:
+            release = json.load(response)
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403, 404):
-            raise ClientError("Нет доступа к приватному GitHub Release. Подключи свой аккаунт через Git Credential Manager.") from exc
+        if exc.code == 404:
+            raise ClientError("На GitHub не найден опубликованный релиз Zapret UI.") from exc
+        if exc.code == 429 or (exc.code == 403 and exc.headers.get("X-RateLimit-Remaining") == "0"):
+            raise ClientError("Достигнут лимит запросов GitHub. Повтори проверку UI позже.") from exc
         raise ClientError(f"GitHub вернул ошибку {exc.code} при проверке UI.") from exc
-    except (OSError, TimeoutError) as exc:
+    except (OSError, ValueError) as exc:
         raise ClientError(f"Не удалось проверить релиз UI: {exc}") from exc
     version = str(release.get("tag_name", "")).removeprefix("v")
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
@@ -118,12 +88,13 @@ def check_ui_update() -> UiUpdateInfo:
     digest = str(asset.get("digest", ""))
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ClientError("GitHub не сообщил SHA-256 нового релиза. Автоматическая установка остановлена.")
-    asset_id = asset.get("id")
-    if not isinstance(asset_id, int) or asset_id <= 0:
-        raise ClientError("У ZIP релиза нет корректного идентификатора GitHub Asset.")
-    url = f"https://api.github.com/repos/{EXPECTED_REPO}/releases/assets/{asset_id}"
-    return UiUpdateInfo(__version__, version, str(release["html_url"]), url,
-                        int(asset.get("size", 0)), digest[7:])
+    url = asset.get("browser_download_url", "")
+    if not _is_release_asset(url, version):
+        raise ClientError("Некорректный адрес релизного файла UI.")
+    size = asset.get("size")
+    if not isinstance(size, int) or size <= 0:
+        raise ClientError("GitHub вернул некорректный размер релизного ZIP.")
+    return UiUpdateInfo(__version__, version, str(release["html_url"]), url, size, digest[7:])
 
 
 def download_ui_update(info: UiUpdateInfo, store: Store, progress=lambda line: None,
@@ -135,33 +106,19 @@ def download_ui_update(info: UiUpdateInfo, store: Store, progress=lambda line: N
         raise ClientError("Автоматическое обновление UI доступно в автономном EXE.")
     if not re.fullmatch(r"[0-9a-f]{64}", info.asset_digest) or info.asset_size <= 0:
         raise ClientError("Нет проверенной контрольной суммы релиза.")
-    if not re.fullmatch(r"https://api\.github\.com/repos/Hezare0/Zapret-UI/releases/assets/[1-9][0-9]*",
-                        info.asset_url):
+    if not _is_release_asset(info.asset_url, info.available):
         raise ClientError("Некорректный адрес релизного файла UI.")
     if cancel and cancel.is_set():
         return UiDownloadCancelled()
-    token = _github_token()
-    headers = {"User-Agent": "Zapret-UI-updater", "Accept": "application/octet-stream",
-               "X-GitHub-Api-Version": "2022-11-28"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
     directory = store.folder / "self-update"
     directory.mkdir(parents=True, exist_ok=True)
     staged = target.parent / f".ZapretClient-{info.available}-{uuid.uuid4().hex}.new.exe"
-    class StripCrossHostAuth(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, request, fp, code, message, response_headers, new_url):
-            redirected = super().redirect_request(request, fp, code, message, response_headers, new_url)
-            if redirected and urllib.parse.urlsplit(new_url).hostname != urllib.parse.urlsplit(request.full_url).hostname:
-                redirected.remove_header("Authorization")
-            return redirected
-
-    opener = urllib.request.build_opener(StripCrossHostAuth)
     with tempfile.TemporaryDirectory(prefix="ui-download-", dir=directory) as temporary:
         archive = Path(temporary) / "release.zip"
         progress(f"Скачиваю UI {info.available}…")
         try:
-            request = urllib.request.Request(info.asset_url, headers=headers)
-            with opener.open(request, timeout=15) as response, archive.open("wb") as output:
+            request = urllib.request.Request(info.asset_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=15) as response, archive.open("wb") as output:
                 digest = hashlib.sha256()
                 size = 0
                 while chunk := response.read(1024 * 1024):

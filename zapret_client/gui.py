@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from . import __version__
@@ -32,15 +32,16 @@ MUTED = "#93a0b6"
 STYLE = """
 QWidget { font-family: 'Segoe UI'; font-size: 13px; color: #e4eaf3; }
 QMainWindow, QWidget#root { background: #111720; }
-QFrame#card, QFrame#source, QFrame#detail { background: #19212e; border: 1px solid #2b3647; border-radius: 10px; }
+QFrame#source, QFrame#detail { background: #19212e; border: 1px solid #2b3647; border-radius: 10px; }
 QLabel { background: transparent; }
-QLabel#title { font-size: 29px; font-weight: 700; }
-QLabel#eyebrow { color: #77e0b9; font-size: 11px; font-weight: 700; letter-spacing: 2px; }
+QLabel#title { font-size: 24px; font-weight: 700; }
 QLabel#muted { color: #93a0b6; }
-QLabel#metric { font-size: 23px; font-weight: 600; }
+QLabel#metric { font-size: 19px; font-weight: 600; }
+QLabel#summaryValue { font-weight: 600; }
 QLabel#section { font-size: 16px; font-weight: 600; }
 QLabel#notice { background: #243b36; color: #9ce6c6; border-radius: 6px; padding: 9px; }
 QPushButton { background: #263246; border: 1px solid #35435a; border-radius: 7px; padding: 9px 15px; font-weight: 600; }
+QFrame#source QPushButton { padding: 5px 10px; }
 QPushButton:hover { background: #33425a; border-color: #506482; }
 QPushButton:pressed { background: #1c283a; }
 QPushButton:disabled { background: #1c2431; color: #617087; border-color: #293345; }
@@ -48,7 +49,7 @@ QPushButton#primary { background: #80e2bb; color: #10261e; border-color: #80e2bb
 QPushButton#primary:hover { background: #a4f0d0; }
 QPushButton#primary:disabled { background: #293e38; color: #6a8c7e; border-color: #293e38; }
 QPushButton#danger { color: #ffa0a6; }
-QPushButton#quiet { background: transparent; color: #afbdd0; }
+QPushButton#quiet { background: transparent; color: #afbdd0; padding: 6px 12px; }
 QPushButton#danger:disabled, QPushButton#quiet:disabled { color: #617087; border-color: #293345; }
 QLineEdit { background: #19212e; border: 1px solid #35435a; border-radius: 7px; padding: 9px 12px; selection-background-color: #3c5d72; }
 QLineEdit:focus { border-color: #77e0b9; }
@@ -56,6 +57,8 @@ QTableWidget { background: #151e2b; alternate-background-color: #182231; border:
 QTableWidget::item { padding: 7px; border: none; }
 QTableWidget::item:selected { background: #2b4353; color: #ffffff; }
 QHeaderView::section { background: #202b3b; color: #a7b6cb; border: none; padding: 10px 8px; font-size: 12px; font-weight: 600; }
+QTableWidget#targets QHeaderView::section { padding: 6px 6px; }
+QTableWidget#targets::item { padding: 4px; }
 QTableCornerButton::section { background: #202b3b; border: none; }
 QScrollBar:vertical { background: #151e2b; width: 10px; margin: 0; }
 QScrollBar::handle:vertical { background: #3b4a61; min-height: 28px; border-radius: 4px; }
@@ -149,8 +152,8 @@ class MainWindow(QMainWindow):
         self.close_requested = False
         self.preview = preview
         self.setWindowTitle(f"Zapret Client · {__version__}" + (" · ТЕСТОВЫЕ ДАННЫЕ" if preview else ""))
-        self.resize(1320, 930)
-        self.setMinimumSize(1040, 760)
+        self.resize(1320, 860)
+        self.setMinimumSize(1040, 620)
         self._build()
         initial = repository or store.data.get("last_repository")
         if initial:
@@ -170,15 +173,10 @@ class MainWindow(QMainWindow):
         root.setObjectName("root")
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(28, 24, 28, 20)
-        layout.setSpacing(17)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
         head = QHBoxLayout()
-        titles = QVBoxLayout()
-        titles.setSpacing(4)
-        titles.addWidget(label("ZAPRET  /  DESKTOP", "eyebrow"))
-        titles.addWidget(label("Выбери рабочую конфигурацию", "title"))
-        titles.addWidget(label("Запуск и проверка стратегий Discord / YouTube", "muted"))
-        head.addLayout(titles)
+        head.addWidget(label("Конфигурации zapret", "title"))
         head.addStretch()
         self.admin_button = button("Права администратора", self.request_admin, "quiet")
         head.addWidget(self.admin_button, alignment=Qt.AlignmentFlag.AlignTop)
@@ -186,10 +184,13 @@ class MainWindow(QMainWindow):
 
         source = QFrame()
         source.setObjectName("source")
-        row = QHBoxLayout(source)
-        row.setContentsMargins(16, 10, 12, 10)
+        source_layout = QVBoxLayout(source)
+        source_layout.setContentsMargins(12, 8, 12, 8)
+        source_layout.setSpacing(8)
+        row = QHBoxLayout()
         self.source_label = label("Выбери распакованную папку zapret", "muted")
         self.source_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.source_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row.addWidget(self.source_label, 1)
         self.folder_button = button("Выбрать папку", self.choose_repository)
         self.download_button = button("Скачать zapret", self.download_repository)
@@ -197,45 +198,41 @@ class MainWindow(QMainWindow):
         row.addWidget(self.folder_button)
         row.addWidget(self.download_button)
         row.addWidget(self.refresh_button)
-        layout.addWidget(source)
+        source_layout.addLayout(row)
 
-        update_box = QFrame()
-        update_box.setObjectName("source")
-        update_layout = QVBoxLayout(update_box)
-        update_layout.setContentsMargins(16, 10, 12, 10)
+        updates = QHBoxLayout()
+        updates.setSpacing(18)
         update_row = QHBoxLayout()
         self.update_label = label("Обновления репозитория · main", "muted", wrap=True)
         update_row.addWidget(self.update_label, 1)
-        self.check_update_button = button("Проверить обновления", self.check_updates)
+        self.check_update_button = button("Проверить zapret", self.check_updates)
         self.apply_update_button = button("Обновить zapret", self.apply_update, "primary")
         self.apply_update_button.setVisible(False)
         update_row.addWidget(self.check_update_button)
         update_row.addWidget(self.apply_update_button)
-        update_layout.addLayout(update_row)
-        self.update_note = label("", "muted", wrap=True)
-        self.update_note.setVisible(False)
-        update_layout.addWidget(self.update_note)
-        layout.addWidget(update_box)
+        updates.addLayout(update_row, 1)
 
-        client_box = QFrame()
-        client_box.setObjectName("source")
-        client_row = QHBoxLayout(client_box)
-        client_row.setContentsMargins(16, 10, 12, 10)
+        client_row = QHBoxLayout()
         self.client_update_label = label(f"Клиент {__version__} · обновление UI не проверено", "muted", wrap=True)
         client_row.addWidget(self.client_update_label, 1)
-        self.check_client_button = button("Проверить версию UI", self.check_client_update)
+        self.check_client_button = button("Проверить UI", self.check_client_update)
         self.install_client_button = button("Обновить UI", self.install_client_update, "primary")
         self.install_client_button.setVisible(False)
         client_row.addWidget(self.check_client_button)
         client_row.addWidget(self.install_client_button)
-        layout.addWidget(client_box)
+        updates.addLayout(client_row, 1)
+        source_layout.addLayout(updates)
+        self.update_note = label("", "muted", wrap=True)
+        self.update_note.setVisible(False)
+        source_layout.addWidget(self.update_note)
 
-        cards = QHBoxLayout()
-        cards.setSpacing(12)
-        self.count_metric = self.add_card(cards, "КОНФИГУРАЦИИ", "—", "general*.bat из выбранной папки")
-        self.active_metric = self.add_card(cards, "СЕЙЧАС РАБОТАЕТ", "Не запущен", "Контроль процесса winws.exe")
-        self.tested_metric = self.add_card(cards, "РЕЗУЛЬТАТЫ ПРОВЕРКИ", "0 / 0", "HTTP · TLS 1.2 · TLS 1.3 · ping")
-        layout.addLayout(cards)
+        summary = QHBoxLayout()
+        self.count_metric = self.add_metric(summary, "Конфигурации", "—")
+        self.active_metric = self.add_metric(summary, "Активная", "Не запущена")
+        self.tested_metric = self.add_metric(summary, "Проверено", "0 / 0")
+        self.tested_metric.setToolTip("HTTP · TLS 1.2 · TLS 1.3 · ping")
+        source_layout.addLayout(summary)
+        layout.addWidget(source)
 
         actions = QHBoxLayout()
         self.search = QLineEdit()
@@ -261,9 +258,8 @@ class MainWindow(QMainWindow):
         details = QFrame()
         details.setObjectName("detail")
         detail_layout = QVBoxLayout(details)
-        detail_layout.setContentsMargins(16, 16, 16, 14)
-        detail_layout.setSpacing(10)
-        detail_layout.addWidget(label("ВЫБРАННАЯ КОНФИГУРАЦИЯ", "eyebrow"))
+        detail_layout.setContentsMargins(12, 8, 12, 8)
+        detail_layout.setSpacing(4)
         self.detail_title = label("Пока ничего не выбрано", "section", wrap=True)
         detail_layout.addWidget(self.detail_title)
         self.detail_metrics = label("—", "metric")
@@ -271,13 +267,13 @@ class MainWindow(QMainWindow):
         self.detail_note = label("Выбери строку слева, чтобы увидеть результаты по целям.", "muted", wrap=True)
         detail_layout.addWidget(self.detail_note)
         self.detail_table = table(["Цель", "Результат", "Ping"])
-        self.detail_table.setColumnWidth(0, 152)
+        self.detail_table.setObjectName("targets")
+        self.detail_table.setMinimumHeight(116)
         self.detail_table.setColumnWidth(1, 83)
-        self.detail_table.verticalHeader().setDefaultSectionSize(34)
+        self.detail_table.verticalHeader().setDefaultSectionSize(28)
+        self.detail_table.horizontalHeader().setFixedHeight(27)
         self.detail_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         detail_layout.addWidget(self.detail_table, 1)
-        self.detail_warnings = label("", "muted", wrap=True)
-        detail_layout.addWidget(self.detail_warnings)
         splitter.addWidget(details)
         splitter.setSizes([810, 400])
         layout.addWidget(splitter, 1)
@@ -291,39 +287,32 @@ class MainWindow(QMainWindow):
         bottom = QHBoxLayout()
         self.status = label("Подключи папку zapret, затем выбери батник или запусти проверку.", "muted", wrap=True)
         bottom.addWidget(self.status, 1)
+        self.log_toggle = button("Показать журнал", self.toggle_log, "quiet")
+        self.open_log_button = button("Файл журнала", self.open_log, "quiet")
+        self.open_log_button.setToolTip("Открыть файл журнала")
+        bottom.addWidget(self.log_toggle)
+        bottom.addWidget(self.open_log_button)
         self.stop_button = button("Остановить", self.stop_active, "danger")
         self.start_button = button("Включить выбранную", self.start_selected, "primary")
         bottom.addWidget(self.stop_button)
         bottom.addWidget(self.start_button)
         layout.addLayout(bottom)
 
-        log_header = QHBoxLayout()
-        self.log_toggle = button("Показать журнал", self.toggle_log, "quiet")
-        self.open_log_button = button("Открыть файл журнала", self.open_log, "quiet")
-        log_header.addWidget(self.log_toggle)
-        log_header.addStretch()
-        log_header.addWidget(label(f"v{__version__}   ·   " + ("ТЕСТОВЫЕ ДАННЫЕ" if self.preview else "Windows"), "muted"))
-        log_header.addWidget(self.open_log_button)
-        layout.addLayout(log_header)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(10000)
-        self.log.setFixedHeight(165)
+        self.log.setMinimumHeight(85)
+        self.log.setMaximumHeight(165)
         self.log.setVisible(False)
         layout.addWidget(self.log)
 
-    def add_card(self, row, title, value, note):
-        frame = QFrame()
-        frame.setObjectName("card")
-        layout = QVBoxLayout(frame)
-        layout.setContentsMargins(17, 14, 17, 14)
-        layout.setSpacing(5)
+    def add_metric(self, row, title, value):
+        layout = QHBoxLayout()
         layout.addWidget(label(title, "muted"))
-        metric = label(value, "metric")
-        metric.setMinimumWidth(0)
+        metric = label(value, "summaryValue")
         layout.addWidget(metric)
-        layout.addWidget(label(note, "muted"))
-        row.addWidget(frame, 1)
+        layout.addStretch()
+        row.addLayout(layout, 1)
         return metric
 
     def selected_name(self) -> str | None:
@@ -453,9 +442,9 @@ class MainWindow(QMainWindow):
         self.config_table.blockSignals(False)
         self.filter_rows()
         self.count_metric.setText(str(len(configs)) if configs else "—")
-        self.active_metric.setText(self.controller.active_name.removesuffix(".bat") if self.controller.active_name else "Не запущен")
-        self.active_metric.setToolTip(self.controller.active_name or "Клиент не запускал winws.exe")
-        self.active_metric.setStyleSheet(f"color: {GREEN if self.controller.active_name else MUTED}; font-size: 19px;")
+        self.active_metric.setText(self.controller.active_name.removesuffix(".bat") if self.controller.active_name else "Не запущена")
+        self.active_metric.setToolTip(self.controller.active_name or "Клиент не запускал zapret")
+        self.active_metric.setStyleSheet(f"color: {GREEN if self.controller.active_name else MUTED};")
         self.tested_metric.setText(f"{checked} / {len(configs)}")
         self.show_details()
         self.update_controls()
@@ -479,23 +468,27 @@ class MainWindow(QMainWindow):
         self.detail_title.setText(name or "Пока ничего не выбрано")
         result, entry = self.result_for(name) if name else (None, None)
         self.detail_table.setRowCount(0)
-        self.detail_warnings.setText("")
+        self.detail_metrics.setToolTip("")
         if not result:
             self.detail_metrics.setText("Нет результатов")
             self.detail_note.setText("Запусти проверку всех конфигураций или импортируй отчёт service.bat.")
+            self.detail_note.setToolTip("")
+            self.detail_note.setVisible(True)
         else:
             ping = f"{result.average_ping:.1f} мс" if result.average_ping is not None else "нет ping"
             self.detail_metrics.setText(f"{result.passed}/{result.total}   ·   {ping}")
-            note = f"Средний ping по {result.ping_samples} ответам. Timeout исключён."
+            self.detail_metrics.setToolTip(f"Средний ping по {result.ping_samples} ответам. Timeout исключён.")
+            note = ""
             if entry["source"] == "import":
-                note = "Импортированный отчёт: дата исходного теста и соответствие текущим файлам не подтверждены.\n" + note
+                note = "Импорт · дата и версия файлов не подтверждены."
+            elif entry["source"] == "running":
+                note = f"Получено ответов: {len(result.targets)} из {result.total}."
             elif entry["source"] in ("incomplete", "checkpoint") or not result.complete:
-                note = "Прогон не завершён — результат предварительный.\n" + note
+                note = "Предварительный результат."
             elif entry["source"] == "cancelled":
-                note = "Общий прогон остановлен. Этот результат получен до отмены.\n" + note
-            elif entry["source"] != "running" and entry.get("fingerprint") != self.repo.get(name).fingerprint:
-                note = "Файлы изменились после теста. Запусти проверку заново.\n" + note
-            self.detail_note.setText(note)
+                note = "Результат сохранён до отмены."
+            elif entry.get("fingerprint") != self.repo.get(name).fingerprint:
+                note = "Файлы изменились. Запусти проверку заново."
             if not self.worker and entry.get("log"):
                 path = Path(entry["log"])
                 if path.is_file():
@@ -521,12 +514,13 @@ class MainWindow(QMainWindow):
                     self.detail_table.setItem(row, col, item)
             missing = result.total - len(result.targets)
             notes = []
-            if missing:
+            if missing and entry["source"] != "running":
                 notes.append(f"Нет строк для {missing} целей; они не считаются успешными.")
             if result.warnings:
-                notes.append(f"Предупреждений в журнале: {len(result.warnings)}.")
-                self.detail_warnings.setToolTip("\n".join(result.warnings))
-            self.detail_warnings.setText(" ".join(notes))
+                notes.extend(result.warnings)
+            self.detail_note.setText(note or ("Подробности результата" if notes else ""))
+            self.detail_note.setToolTip("\n".join(filter(None, [note, *notes])))
+            self.detail_note.setVisible(bool(note or notes))
         self.update_controls()
 
     def update_controls(self):
@@ -742,7 +736,7 @@ class MainWindow(QMainWindow):
                     self.log_toggle.setText("Скрыть журнал")
             elif self.operation == "start":
                 self.last_log = self.controller.last_log
-                self.status.setText(f"Работает {value}. Процесс winws.exe запущен и проверен.")
+                self.status.setText(f"Работает {value}. Процесс zapret запущен и проверен.")
             elif self.operation in ("stop", "close_stop"):
                 self.status.setText("Конфигурация остановлена.")
         except Exception as exc:
@@ -832,7 +826,7 @@ class MainWindow(QMainWindow):
             return
         try:
             if not self.controller.running():
-                self.status.setText("winws.exe завершился вне клиента. Завершаю оставшиеся процессы…")
+                self.status.setText("Процесс zapret завершился вне клиента. Завершаю оставшиеся процессы…")
                 self.begin("lost", lambda progress: self.controller.stop())
         except Exception as exc:
             self.status.setText(f"Не удалось проверить процесс: {exc}")

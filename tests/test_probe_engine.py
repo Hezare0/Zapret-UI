@@ -31,6 +31,7 @@ def test_curl_status_matches_upstream_semantics(monkeypatch):
     monkeypatch.setattr(engine, "_execute", execute)
     cancel = threading.Event()
     assert engine.curl_probe("curl", target, "HTTP", cancel) == "OK"
+    assert commands[-1][1:4] == ["-q", "--noproxy", "*"]
     assert "--http1.1" in commands[-1] and "-I" in commands[-1]
     assert engine.curl_probe("curl", target, "TLS1.2", cancel) == "OK"
     assert commands[-1][-4:-1] == ["--tlsv1.2", "--tls-max", "1.2"]

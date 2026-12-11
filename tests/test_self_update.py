@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from urllib.error import HTTPError
 import zipfile
 
 import pytest
@@ -44,15 +45,13 @@ def setup_download(monkeypatch, tmp_path, archive):
     target.write_bytes(b"original executable")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(target))
-    monkeypatch.setattr(updater, "_github_token", lambda: "dummy-secret")
     requests = []
-    class Opener:
-        def open(self, request, timeout):
-            requests.append(request)
-            return Download(archive)
-    monkeypatch.setattr(updater.urllib.request, "build_opener", lambda *_: Opener())
+    def open_asset(request, timeout):
+        requests.append(request)
+        return Download(archive)
+    monkeypatch.setattr(updater.urllib.request, "urlopen", open_asset)
     info = updater.UiUpdateInfo("0.3.0", "0.4.0", "https://github.com/Hezare0/Zapret-UI/releases/tag/v0.4.0",
-                                "https://api.github.com/repos/Hezare0/Zapret-UI/releases/assets/123",
+                                "https://github.com/Hezare0/Zapret-UI/releases/download/v0.4.0/ZapretClient-v0.4.0-windows-x64.zip",
                                 len(archive), hashlib.sha256(archive).hexdigest())
     return target, info, requests
 
@@ -66,7 +65,8 @@ def test_download_verifies_and_leaves_no_archive(monkeypatch, tmp_path):
     assert hashlib.sha256(ready.staged_exe.read_bytes()).hexdigest() == ready.expected_sha256
     assert target.read_bytes() == b"original executable"
     assert not list((store.folder / "self-update").glob("ui-download-*"))
-    assert requests[0].get_header("Authorization") == "Bearer dummy-secret"
+    assert requests[0].full_url == info.asset_url
+    assert requests[0].get_header("Authorization") is None
 
 
 def test_digest_mismatch_cannot_stage_executable(monkeypatch, tmp_path):
@@ -110,15 +110,36 @@ def test_cancelled_extraction_cleans_staging(monkeypatch, tmp_path):
 
 
 def test_release_check_selects_verified_asset(monkeypatch):
+    download_url = "https://github.com/Hezare0/Zapret-UI/releases/download/v0.5.0/ZapretClient-v0.5.0-windows-x64.zip"
     release = {"tag_name": "v0.5.0", "html_url": "https://github.com/Hezare0/Zapret-UI/releases/tag/v0.5.0",
-               "assets": [{"id": 123, "name": "ZapretClient-v0.5.0-windows-x64.zip", "state": "uploaded",
+               "assets": [{"browser_download_url": download_url,
+                           "name": "ZapretClient-v0.5.0-windows-x64.zip", "state": "uploaded",
                            "size": 512, "digest": "sha256:" + "a" * 64}]}
-    monkeypatch.setattr(updater, "_github_token", lambda: "")
-    monkeypatch.setattr(updater, "_request", lambda url, token: release)
+
+    def open_release(request, timeout):
+        assert request.full_url == updater.API_RELEASE
+        assert request.get_header("Authorization") is None
+        return BytesIO(json.dumps(release).encode())
+
+    monkeypatch.setattr(updater.urllib.request, "urlopen", open_release)
     info = updater.check_ui_update()
     assert info.available == "0.5.0" and info.has_update
-    assert info.asset_url.endswith("/123")
+    assert info.asset_url == download_url
     assert info.asset_digest == "a" * 64
+
+
+@pytest.mark.parametrize(("status", "headers", "message"), [
+    (404, {}, "не найден опубликованный релиз"),
+    (403, {"X-RateLimit-Remaining": "0"}, "лимит запросов GitHub"),
+    (403, {}, "ошибку 403"),
+])
+def test_release_check_reports_github_failure(monkeypatch, status, headers, message):
+    def open_release(request, timeout):
+        raise HTTPError(request.full_url, status, "fixture", headers, None)
+
+    monkeypatch.setattr(updater.urllib.request, "urlopen", open_release)
+    with pytest.raises(ClientError, match=message):
+        updater.check_ui_update()
 
 
 def test_helper_script_parses_and_contains_rollback():
